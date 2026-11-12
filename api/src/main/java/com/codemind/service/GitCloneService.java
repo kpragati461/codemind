@@ -4,8 +4,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -49,15 +53,38 @@ public class GitCloneService {
         }
     }
 
-    private static void deleteRecursively(Path root) throws IOException {
-        try (var paths = Files.walk(root)) {
-            paths.sorted((a, b) -> b.compareTo(a)).forEach(path -> {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
+    /**
+     * Deletes {@code root} and everything under it, depth-first. Git marks pack files read-only, and on
+     * Windows a read-only file (or directory) can't be deleted, so the read-only flag is cleared and the
+     * delete retried when the first attempt is denied.
+     */
+    static void deleteRecursively(Path root) throws IOException {
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                forceDelete(file);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+                if (exc != null) {
+                    throw exc;
                 }
-            });
+                forceDelete(dir);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private static void forceDelete(Path path) throws IOException {
+        try {
+            Files.deleteIfExists(path);
+        } catch (AccessDeniedException e) {
+            if (!path.toFile().setWritable(true)) {
+                throw e;
+            }
+            Files.deleteIfExists(path);
         }
     }
 }
