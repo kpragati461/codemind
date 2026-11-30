@@ -12,6 +12,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static com.codemind.web.AuthTestSupport.PASSWORD;
@@ -21,6 +22,7 @@ import static com.codemind.web.AuthTestSupport.register;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.emptyOrNullString;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -36,7 +38,8 @@ class AuthControllerTest {
     @Autowired
     MockMvc mvc;
 
-    @Autowired
+    /** A spy so a test can make the duplicate-email pre-check miss, as it does when two registrations race. */
+    @MockitoSpyBean
     UserRepository users;
 
     @Autowired
@@ -75,6 +78,21 @@ class AuthControllerTest {
                         .content(credentials("ADA@example.com", PASSWORD)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error").value("An account with this email already exists"));
+    }
+
+    @Test
+    void registerReturnsConflictWhenDuplicateSlipsPastTheCheck() throws Exception {
+        register(mvc, "ada@example.com");
+        // Simulates a concurrent registration: the existence check runs before the other request commits.
+        doReturn(false).when(users).existsByEmail("ada@example.com");
+
+        mvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(credentials("ada@example.com", PASSWORD)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("An account with this email already exists"));
+
+        assertThat(users.findAll()).hasSize(1);
     }
 
     @Test

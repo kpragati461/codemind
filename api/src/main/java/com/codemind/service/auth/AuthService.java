@@ -2,6 +2,7 @@ package com.codemind.service.auth;
 
 import com.codemind.domain.User;
 import com.codemind.repo.UserRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -28,13 +29,25 @@ public class AuthService {
     public Session register(String email, String password) {
         String normalized = normalizeEmail(email);
         if (users.existsByEmail(normalized)) {
-            throw new IllegalStateException("An account with this email already exists");
+            throw duplicateEmail();
         }
         User user = new User();
         user.setEmail(normalized);
         user.setPasswordHash(passwordEncoder.encode(password));
-        User saved = users.save(user);
+        User saved;
+        try {
+            // Flush now so the unique constraint is checked here rather than at some later commit.
+            saved = users.saveAndFlush(user);
+        } catch (DataIntegrityViolationException e) {
+            // Two registrations for the same email can both pass the check above; the unique
+            // constraint on users.email stops the second one.
+            throw duplicateEmail();
+        }
         return new Session(saved, tokenService.issue(saved));
+    }
+
+    private static IllegalStateException duplicateEmail() {
+        return new IllegalStateException("An account with this email already exists");
     }
 
     public Session login(String email, String password) {
